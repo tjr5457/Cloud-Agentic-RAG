@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+exec > >(tee -a /var/log/cloud-rag-bootstrap.log | logger -t cloud-rag-bootstrap -s 2>/dev/console) 2>&1
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y ca-certificates curl
+
+curl -sfL https://get.k3s.io | sh -
+
+until systemctl is-active --quiet k3s && test -s /etc/rancher/k3s/k3s.yaml; do
+  sleep 5
+done
+
+chown root:ubuntu /etc/rancher/k3s/k3s.yaml
+chmod 640 /etc/rancher/k3s/k3s.yaml
