@@ -5,9 +5,9 @@ variable "aws_region" {
 }
 
 variable "instance_type" {
-  description = "EC2 instance type; t3.small is eligible in the provided account/region list."
+  description = "EC2 instance type; c7i-flex.large is eligible in the provided account/region list."
   type        = string
-  default     = "t3.small"
+  default     = "c7i-flex.large"
 }
 
 variable "key_name" {
