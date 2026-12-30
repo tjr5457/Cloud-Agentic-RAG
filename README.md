@@ -9,8 +9,7 @@ rag/
 ├── .env                          # Local API keys (GROQ, TAVILY, PINECONE)
 ├── .env.example                  # Environment variable template
 ├── .gitignore
-├── docker-compose.yml            # Multi-container orchestration
-├── Agentic_RAG.ipynb             # Original reference notebook
+├── docker-compose.yml            # Multi-container orchestration            
 │
 ├── backend/
 │   ├── Dockerfile
