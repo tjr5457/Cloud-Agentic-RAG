@@ -1,6 +1,6 @@
 # AWS EC2 with K3s
 
-Terraform creates an Ubuntu 24.04 EC2 instance in `ap-southeast-2` (default `t3.medium`), configures K3s, and opens HTTP and the frontend/backend NodePorts. GitHub Actions builds and publishes the app images, then applies the manifests in `../k8s/`.
+Terraform creates an Ubuntu 24.04 EC2 instance in `ap-southeast-2` (default `t3.small`, selected from the Free Tier-eligible types returned for your account), configures K3s, and opens HTTP and the frontend/backend NodePorts. GitHub Actions builds and publishes the app images, then applies the manifests in `../k8s/`.
 
 ## Requirements
 
@@ -22,7 +22,7 @@ terraform apply -var="key_name=YOUR_KEY_PAIR"
 terraform output -raw public_ip
 ```
 
-Use the output IP as the `EC2_HOST` Actions secret. The default SSH CIDR is `0.0.0.0/0` so GitHub-hosted runners can connect; this permits SSH attempts from anywhere and should be replaced with a restricted CIDR when using a runner with static egress. The key pair is still required for authentication. The K3s kubeconfig is readable by the `ubuntu` group, not world-readable.
+Use the output IP as the `EC2_HOST` Actions secret. The default SSH CIDR is `0.0.0.0/0` so GitHub-hosted runners can connect; this permits SSH attempts from anywhere and should be replaced with a restricted CIDR when using a runner with static egress. The key pair is still required for authentication. The K3s kubeconfig is readable by the `ubuntu` group, not world-readable. `t3.small` has 2 GiB RAM, so this is suited to light testing; sustained traffic or heavier ingestion may need a larger paid instance.
 
 Push to `main` to build both Dockerfiles and deploy the commit-tagged images. Frontend: `http://<EC2_PUBLIC_IP>:30080`. Backend health: `http://<EC2_PUBLIC_IP>:30081/api/v1/health`.
 
