@@ -5,11 +5,13 @@ from langgraph.graph import END, START, StateGraph
 from app.agent.nodes import build_nodes
 from app.agent.state import AgentState
 from app.core.config import Settings, get_settings
+from app.core.rbac import Role, UserContext, system_admin_context
 from app.schemas.chat import ChatResponse, SourceCitation, TraceStep
 from app.schemas.health import GraphEdgeInfo, GraphNodeInfo, GraphTopologyResponse
 from app.services.llm import get_llm
 from app.services.vectorstore import VectorStoreService
 from app.services.web_search import WebSearchService
+from app.services.web_trust import WebEvidenceFilter
 
 
 GRAPH_TOPOLOGY = GraphTopologyResponse(
@@ -47,9 +49,10 @@ GRAPH_TOPOLOGY = GraphTopologyResponse(
 
 def compile_agentic_rag_graph(
     llm: Any,
-    retriever_factory: Callable[[Optional[str]], Any],
+    retriever_factory: Callable[..., Any],
     web_search_service: WebSearchService,
     max_retries: int = 1,
+    web_evidence_filter: Optional[WebEvidenceFilter] = None,
 ):
     """Build and compile the LangGraph StateGraph for Agentic RAG."""
     nodes = build_nodes(
@@ -57,6 +60,7 @@ def compile_agentic_rag_graph(
         retriever_factory=retriever_factory,
         web_search_service=web_search_service,
         max_retries=max_retries,
+        web_evidence_filter=web_evidence_filter,
     )
 
     workflow = StateGraph(AgentState)
@@ -118,12 +122,14 @@ class AgenticRAGService:
         llm: Any = None,
         vectorstore_service: Optional[VectorStoreService] = None,
         web_search_service: Optional[WebSearchService] = None,
-        retriever_factory: Optional[Callable[[Optional[str]], Any]] = None,
+        retriever_factory: Optional[Callable[..., Any]] = None,
+        web_evidence_filter: Optional[WebEvidenceFilter] = None,
     ) -> None:
         self.settings = settings or get_settings()
         self._llm = llm
         self.vectorstore_service = vectorstore_service or VectorStoreService(self.settings)
         self.web_search_service = web_search_service or WebSearchService(self.settings)
+        self.web_evidence_filter = web_evidence_filter or WebEvidenceFilter()
         self._retriever_factory = retriever_factory
         self._compiled_graph = None
 
@@ -131,25 +137,36 @@ class AgenticRAGService:
         if self._compiled_graph is None:
             llm = self._llm or get_llm()
             retriever_factory = self._retriever_factory or (
-                lambda ns: self.vectorstore_service.get_retriever(namespace=ns)
+                lambda ns, access_levels=None: self.vectorstore_service.get_retriever(
+                    namespace=ns, access_levels=access_levels
+                )
             )
             self._compiled_graph = compile_agentic_rag_graph(
                 llm=llm,
                 retriever_factory=retriever_factory,
                 web_search_service=self.web_search_service,
                 max_retries=self.settings.max_retries,
+                web_evidence_filter=self.web_evidence_filter,
             )
         return self._compiled_graph
 
     @staticmethod
-    def _initial_state(question: str, namespace: Optional[str] = None) -> AgentState:
+    def _initial_state(
+        question: str,
+        namespace: Optional[str] = None,
+        user_role: str = Role.ADMIN.value,
+        access_levels: Optional[List[str]] = None,
+    ) -> AgentState:
         return {
             "question": question,
             "current_query": question,
             "namespace": namespace or "",
+            "user_role": user_role,
+            "access_levels": access_levels,
             "kb_docs": [],
             "web_results": "",
             "web_citations": [],
+            "web_trust": {},
             "kb_grade": "",
             "web_grade": "",
             "answer": "",
@@ -193,16 +210,49 @@ class AgenticRAGService:
             trace=trace,
         )
 
-    def run(self, question: str, namespace: Optional[str] = None) -> ChatResponse:
+    def _prepare_run(
+        self, namespace: Optional[str], user: Optional[UserContext]
+    ) -> tuple[UserContext, str]:
+        actor = user or system_admin_context()
+        resolved_namespace = actor.resolve_namespace(namespace, self.settings.pinecone_namespace)
+        return actor, resolved_namespace
+
+    def run(
+        self,
+        question: str,
+        namespace: Optional[str] = None,
+        user: Optional[UserContext] = None,
+    ) -> ChatResponse:
         """Run the Agentic RAG workflow synchronously and return ChatResponse."""
+        actor, resolved_namespace = self._prepare_run(namespace, user)
         graph = self._get_compiled_graph()
-        result = graph.invoke(self._initial_state(question, namespace))
+        result = graph.invoke(
+            self._initial_state(
+                question,
+                resolved_namespace,
+                user_role=actor.role.value,
+                access_levels=actor.retrieval_access_levels,
+            )
+        )
         return self._build_response(result)
 
-    def stream(self, question: str, namespace: Optional[str] = None) -> Iterator[Dict[str, Any]]:
+    def stream(
+        self,
+        question: str,
+        namespace: Optional[str] = None,
+        user: Optional[UserContext] = None,
+    ) -> Iterator[Dict[str, Any]]:
         """Stream node-level trace updates followed by the final ChatResponse."""
+        actor, resolved_namespace = self._prepare_run(namespace, user)
         graph = self._get_compiled_graph()
-        final_state: Dict[str, Any] = dict(self._initial_state(question, namespace))
+        final_state: Dict[str, Any] = dict(
+            self._initial_state(
+                question,
+                resolved_namespace,
+                user_role=actor.role.value,
+                access_levels=actor.retrieval_access_levels,
+            )
+        )
 
         for chunk in graph.stream(final_state, stream_mode="updates"):
             for node_name, update in chunk.items():

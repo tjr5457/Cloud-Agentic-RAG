@@ -9,6 +9,7 @@ from pinecone import Pinecone, ServerlessSpec
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ConfigurationError, VectorStoreError
+from app.core.rbac import build_access_filter
 from app.schemas.ingest import KBStatsResponse, NamespaceStats
 from app.services.embeddings import get_embeddings
 
@@ -79,14 +80,22 @@ class VectorStoreService:
         self,
         namespace: Optional[str] = None,
         k: Optional[int] = None,
+        access_levels: Optional[List[str]] = None,
     ) -> VectorStoreRetriever:
-        """Return a LangChain retriever scoped to a namespace."""
+        """Return a LangChain retriever scoped to namespace and role access levels.
+
+        ``access_levels=None`` disables metadata filtering (admin/internal use).
+        Otherwise Pinecone filters out chunks above the caller's level before
+        retrieval. Untagged or invalidly tagged chunks are admin-only.
+        """
         ns = namespace or self.settings.pinecone_namespace
         top_k = k or self.settings.retriever_top_k
         vectorstore = self.get_vectorstore(namespace=ns)
-        return vectorstore.as_retriever(
-            search_kwargs={"k": top_k, "namespace": ns}
-        )
+        search_kwargs: Dict[str, object] = {"k": top_k, "namespace": ns}
+        access_filter = build_access_filter(access_levels)
+        if access_filter is not None:
+            search_kwargs["filter"] = access_filter
+        return vectorstore.as_retriever(search_kwargs=search_kwargs)
 
     def upsert_documents(
         self,

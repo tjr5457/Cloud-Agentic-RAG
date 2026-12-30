@@ -8,17 +8,25 @@ import {
   Trash2,
   User,
 } from "lucide-react";
-import type { ChatMessage, SourceUsed, TraceStep } from "../types/rag";
+import type { ChatMessage, SourceUsed, TraceStep, UserRole } from "../types/rag";
+import { MarkdownMessage } from "./MarkdownMessage";
 import { SamplePrompts } from "./SamplePrompts";
 
 interface ChatPanelProps {
   messages: ChatMessage[];
   isStreaming: boolean;
   defaultNamespace: string;
+  role: UserRole;
   onSend: (question: string, namespace?: string) => void;
   onClear: () => void;
   onInspectTrace: (trace: TraceStep[]) => void;
 }
+
+const ROLE_SCOPE: Record<UserRole, string> = {
+  employee: "employee-level KB",
+  manager: "employee + manager KB",
+  admin: "all KB levels",
+};
 
 function sourceBadge(sourceUsed: SourceUsed): { label: string; className: string } {
   switch (sourceUsed) {
@@ -39,6 +47,7 @@ export function ChatPanel({
   messages,
   isStreaming,
   defaultNamespace,
+  role,
   onSend,
   onClear,
   onInspectTrace,
@@ -71,16 +80,19 @@ export function ChatPanel({
   return (
     <section className="chat-panel">
       <div className="chat-toolbar">
-        <div className="namespace-input-group">
-          <span>Namespace:</span>
-          <input
-            type="text"
-            className="input"
-            value={namespace}
-            onChange={(e) => setNamespace(e.target.value)}
-            placeholder={defaultNamespace || "langgraph-agentic-rag"}
-            aria-label="Pinecone namespace override"
-          />
+        <div className="chat-toolbar-left">
+          <div className="namespace-input-group">
+            <span>Namespace:</span>
+            <input
+              type="text"
+              className="input"
+              value={namespace}
+              onChange={(e) => setNamespace(e.target.value)}
+              placeholder={defaultNamespace || "langgraph-agentic-rag"}
+              aria-label="Pinecone namespace override"
+            />
+          </div>
+          <span className="pill pill-role">Search scope: {ROLE_SCOPE[role]}</span>
         </div>
 
         <button
@@ -125,6 +137,9 @@ export function ChatPanel({
                       {msg.meta.web_grade && (
                         <span className="pill">Web: {msg.meta.web_grade}</span>
                       )}
+                      {msg.meta.source_used === "web_search" && (
+                        <span className="pill pill-ok">Trust-screened</span>
+                      )}
                       {msg.meta.retry_count > 0 && (
                         <span className="pill">Retries: {msg.meta.retry_count}</span>
                       )}
@@ -142,7 +157,11 @@ export function ChatPanel({
                   )}
                 </div>
 
-                <div className="message-body">{msg.content}</div>
+                {msg.role === "assistant" ? (
+                  <MarkdownMessage content={msg.content} />
+                ) : (
+                  <div className="message-body message-body-plain">{msg.content}</div>
+                )}
 
                 {msg.error && <div className="message-error">{msg.error}</div>}
 
@@ -154,19 +173,29 @@ export function ChatPanel({
                     <div className="citation-list">
                       {msg.meta.citations.map((cit, idx) => (
                         <div key={`${cit.title}-${idx}`} className="citation-item">
-                          {cit.url ? (
-                            <a
-                              href={cit.url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="citation-link"
-                            >
-                              {cit.title || cit.url}
-                              <ExternalLink size={12} />
-                            </a>
-                          ) : (
-                            <strong>{cit.title || "Private KB Chunk"}</strong>
-                          )}
+                          <div className="citation-head">
+                            {cit.url ? (
+                              <a
+                                href={cit.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="citation-link"
+                              >
+                                {cit.title || cit.url}
+                                <ExternalLink size={12} />
+                              </a>
+                            ) : (
+                              <strong>{cit.title || "Private KB Chunk"}</strong>
+                            )}
+                            {cit.trust_tier && (
+                              <span className="pill pill-ok">
+                                {cit.trust_tier}
+                                {typeof cit.trust_score === "number"
+                                  ? ` · ${cit.trust_score.toFixed(2)}`
+                                  : ""}
+                              </span>
+                            )}
+                          </div>
                           {cit.snippet && (
                             <p className="citation-snippet">{cit.snippet}…</p>
                           )}

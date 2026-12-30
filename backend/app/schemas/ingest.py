@@ -1,5 +1,7 @@
-from typing import Dict, Optional
+from typing import Dict, Literal, Optional
 from pydantic import BaseModel, Field, HttpUrl
+
+AccessLevel = Literal["employee", "manager", "admin"]
 
 
 class IngestUrlRequest(BaseModel):
@@ -10,6 +12,10 @@ class IngestUrlRequest(BaseModel):
         default=None,
         description="Target Pinecone namespace (defaults to configured PINECONE_NAMESPACE)",
     )
+    access_level: AccessLevel = Field(
+        default="employee",
+        description="Minimum role allowed to retrieve this document (employee, manager, or admin)",
+    )
 
 
 class IngestTextRequest(BaseModel):
@@ -19,6 +25,10 @@ class IngestTextRequest(BaseModel):
     content: str = Field(..., min_length=10, max_length=200000)
     source: str = Field(default="manual-upload", max_length=300)
     namespace: Optional[str] = Field(default=None)
+    access_level: AccessLevel = Field(
+        default="employee",
+        description="Minimum role allowed to retrieve this document (employee, manager, or admin)",
+    )
 
 
 class IngestResponse(BaseModel):
@@ -30,6 +40,8 @@ class IngestResponse(BaseModel):
     source: str
     documents_loaded: int
     chunks_indexed: int
+    access_level: AccessLevel = "employee"
+    filename: Optional[str] = None
 
 
 class NamespaceStats(BaseModel):

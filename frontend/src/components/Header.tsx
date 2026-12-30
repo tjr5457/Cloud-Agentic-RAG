@@ -1,12 +1,33 @@
-import { Activity, Cpu, Database, Sparkles } from "lucide-react";
-import type { HealthResponse } from "../types/rag";
+import { Activity, Cpu, Database, ShieldCheck, Sparkles } from "lucide-react";
+import type { HealthResponse, UserRole } from "../types/rag";
 
 interface HeaderProps {
   health: HealthResponse | null;
   healthError: string | null;
+  role: UserRole;
+  onRoleChange: (role: UserRole) => void;
+  showRoleSwitcher?: boolean;
 }
 
-export function Header({ health, healthError }: HeaderProps) {
+const ROLE_LABELS: Record<UserRole, string> = {
+  employee: "Employee",
+  manager: "Manager",
+  admin: "Admin",
+};
+
+const ROLE_ACCESS: Record<UserRole, string> = {
+  employee: "employee docs",
+  manager: "employee + manager docs",
+  admin: "all docs + all namespaces",
+};
+
+export function Header({
+  health,
+  healthError,
+  role,
+  onRoleChange,
+  showRoleSwitcher = true,
+}: HeaderProps) {
   const isHealthy = health?.status === "ok";
 
   return (
@@ -18,12 +39,33 @@ export function Header({ health, healthError }: HeaderProps) {
         <div>
           <h1 className="brand-title">{health?.app_name ?? "Agentic RAG Studio"}</h1>
           <p className="brand-subtitle">
-            LangGraph Router · Private Pinecone KB · Self-Grading · Tavily Web Fallback
+            LangGraph Router · Role-Filtered KB · Trust-Screened Web Fallback
           </p>
         </div>
       </div>
 
       <div className="header-pills">
+        {showRoleSwitcher && (
+          <label className="role-switcher" title="Demo identity headers for local development">
+            <ShieldCheck size={13} />
+            <span>Role</span>
+            <select
+              className="role-select"
+              value={role}
+              onChange={(e) => onRoleChange(e.target.value as UserRole)}
+              aria-label="Current user role"
+            >
+              <option value="employee">Employee</option>
+              <option value="manager">Manager</option>
+              <option value="admin">Admin</option>
+            </select>
+          </label>
+        )}
+        <span className="pill pill-role">
+          <ShieldCheck size={13} />
+          {ROLE_LABELS[role]}: {ROLE_ACCESS[role]}
+        </span>
+
         {healthError ? (
           <span className="pill pill-warn">
             <Activity size={13} />

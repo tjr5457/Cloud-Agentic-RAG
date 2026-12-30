@@ -6,8 +6,10 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 
 from app.agent.graph import AgenticRAGService
-from app.api.deps import get_agent_service
+from app.api.deps import get_agent_service, get_app_settings, get_current_user
+from app.core.config import Settings
 from app.core.exceptions import AgentExecutionError, AppError
+from app.core.rbac import UserContext
 from app.schemas.chat import ChatRequest, ChatResponse
 
 logger = logging.getLogger(__name__)
@@ -18,12 +20,18 @@ router = APIRouter(prefix="/chat", tags=["Agentic RAG Chat"])
 def ask_question(
     payload: ChatRequest,
     agent_service: AgenticRAGService = Depends(get_agent_service),
+    current_user: UserContext = Depends(get_current_user),
+    settings: Settings = Depends(get_app_settings),
 ) -> ChatResponse:
     """Execute the full LangGraph Agentic RAG workflow and return the final response."""
     try:
+        namespace = current_user.resolve_namespace(
+            payload.namespace, settings.pinecone_namespace
+        )
         return agent_service.run(
             question=payload.question,
-            namespace=payload.namespace,
+            namespace=namespace,
+            user=current_user,
         )
     except AppError:
         raise
@@ -36,14 +44,20 @@ def ask_question(
 def stream_question(
     payload: ChatRequest,
     agent_service: AgenticRAGService = Depends(get_agent_service),
+    current_user: UserContext = Depends(get_current_user),
+    settings: Settings = Depends(get_app_settings),
 ) -> StreamingResponse:
     """Stream node execution trace events and final answer over Server-Sent Events (SSE)."""
+    # Validate namespace authorization before starting the stream so callers get
+    # a proper HTTP 403 instead of a 200 SSE error event.
+    namespace = current_user.resolve_namespace(payload.namespace, settings.pinecone_namespace)
 
     def event_generator() -> Iterator[str]:
         try:
             for item in agent_service.stream(
                 question=payload.question,
-                namespace=payload.namespace,
+                namespace=namespace,
+                user=current_user,
             ):
                 event_name = item["event"]
                 data_json = json.dumps(item["data"], default=str)

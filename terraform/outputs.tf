@@ -1,11 +1,6 @@
 output "application_url" {
-  description = "Frontend NodePort URL after the GitHub Actions deployment completes."
-  value       = "http://${aws_instance.app.public_ip}:30080"
-}
-
-output "backend_url" {
-  description = "Backend NodePort URL."
-  value       = "http://${aws_instance.app.public_ip}:30081"
+  description = "Frontend ingress URL after the GitHub Actions deployment completes."
+  value       = "http://${aws_instance.app.public_ip}"
 }
 
 output "instance_id" {

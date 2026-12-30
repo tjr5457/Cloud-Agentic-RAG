@@ -1,5 +1,6 @@
+import inspect
 import logging
-from typing import Any, Callable, Dict, Literal
+from typing import Any, Callable, Dict, Literal, Optional
 
 from app.agent.prompts import (
     DIRECT_ANSWER_PROMPT,
@@ -12,21 +13,44 @@ from app.agent.prompts import (
     WEB_GRADER_PROMPT,
 )
 from app.agent.state import AgentState, EvidenceGrade, RouteDecision
+from app.core.rbac import Role, can_access_document
 from app.services.web_search import WebSearchService
+from app.services.web_trust import WebEvidenceFilter, candidates_from_text
 
 logger = logging.getLogger(__name__)
 
 
+def _supports_access_filter(retriever_factory: Callable[..., Any]) -> bool:
+    """Detect whether a retriever factory accepts (namespace, access_levels)."""
+    try:
+        signature = inspect.signature(retriever_factory)
+    except (TypeError, ValueError):
+        return False
+    positional = [
+        parameter
+        for parameter in signature.parameters.values()
+        if parameter.kind
+        in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    ]
+    has_varargs = any(
+        parameter.kind is inspect.Parameter.VAR_POSITIONAL
+        for parameter in signature.parameters.values()
+    )
+    return has_varargs or len(positional) >= 2
+
+
 def build_nodes(
     llm: Any,
-    retriever_factory: Callable[[str | None], Any],
+    retriever_factory: Callable[..., Any],
     web_search_service: WebSearchService,
     max_retries: int = 1,
+    web_evidence_filter: Optional[WebEvidenceFilter] = None,
 ) -> Dict[str, Any]:
     """Create LangGraph node callables and conditional edge functions."""
     router_llm = llm.with_structured_output(RouteDecision, method="json_mode")
     kb_grader_llm = llm.with_structured_output(EvidenceGrade, method="json_mode")
     web_grader_llm = llm.with_structured_output(EvidenceGrade, method="json_mode")
+    evidence_filter = web_evidence_filter or WebEvidenceFilter()
 
     def route_question(state: AgentState) -> Dict[str, Any]:
         question = state["question"]
@@ -53,17 +77,46 @@ def build_nodes(
     def retrieve_kb(state: AgentState) -> Dict[str, Any]:
         query = state["current_query"]
         namespace = state.get("namespace") or None
-        retriever = retriever_factory(namespace)
-        docs = retriever.invoke(query)
-        logger.info("[KB Retriever] query=%r retrieved=%d", query, len(docs))
+        access_levels = state.get("access_levels")
+        try:
+            user_role = Role(state.get("user_role") or Role.EMPLOYEE.value)
+        except ValueError:
+            user_role = Role.EMPLOYEE
+
+        if _supports_access_filter(retriever_factory):
+            retriever = retriever_factory(namespace, access_levels)
+        else:
+            retriever = retriever_factory(namespace)
+        retrieved_docs = list(retriever.invoke(query) or [])
+        # Defense in depth: never rely solely on the vector-store filter.
+        docs = [
+            doc
+            for doc in retrieved_docs
+            if can_access_document(getattr(doc, "metadata", None), user_role)
+        ]
+        logger.info(
+            "[KB Retriever] query=%r retrieved=%d authorized=%d role=%s levels=%s",
+            query,
+            len(retrieved_docs),
+            len(docs),
+            user_role.value,
+            access_levels,
+        )
         return {
             "kb_docs": docs,
             "trace": [
                 {
                     "node": "retrieve_kb",
                     "status": "completed",
-                    "detail": f"Retrieved {len(docs)} chunk(s) for query: {query}",
-                    "metadata": {"query": query, "doc_count": len(docs)},
+                    "detail": (
+                        f"Retrieved {len(docs)} authorized chunk(s) for query: {query}"
+                    ),
+                    "metadata": {
+                        "query": query,
+                        "doc_count": len(docs),
+                        "user_role": user_role.value,
+                        "access_levels": access_levels,
+                    },
                 }
             ],
         }
@@ -106,19 +159,48 @@ def build_nodes(
 
     def search_web(state: AgentState) -> Dict[str, Any]:
         query = state["current_query"]
-        web_text, citations = web_search_service.search(query)
-        citation_dicts = [c.model_dump() for c in citations]
-        logger.info("[Tavily Search] query=%r chars=%d", query, len(web_text))
+        detailed_search = getattr(web_search_service, "search_detailed", None)
+        if callable(detailed_search):
+            candidates = list(detailed_search(query) or [])
+        else:
+            raw_text, raw_citations = web_search_service.search(query)
+            candidates = candidates_from_text(raw_text, raw_citations)
+
+        filtered = evidence_filter.filter(query, candidates)
+        citation_dicts = [citation.model_dump() for citation in filtered.citations]
+        trust_state = {
+            **filtered.summary,
+            "accepted": filtered.accepted,
+            "rejected": filtered.rejected,
+        }
+        logger.info(
+            "[Web Trust Filter] query=%r candidates=%d accepted=%d rejected=%d",
+            query,
+            len(candidates),
+            len(citation_dicts),
+            len(filtered.rejected),
+        )
         return {
-            "web_results": web_text,
+            "web_results": filtered.text,
             "web_citations": citation_dicts,
+            "web_trust": trust_state,
             "source_used": "web",
             "trace": [
                 {
                     "node": "search_web",
                     "status": "completed",
-                    "detail": f"Fetched {len(citation_dicts)} web result(s) via Tavily",
-                    "metadata": {"query": query, "result_count": len(citation_dicts)},
+                    "detail": (
+                        f"Verified {len(citation_dicts)} of {len(candidates)} web source(s); "
+                        f"rejected {len(filtered.rejected)} unreliable/uncorroborated result(s)"
+                    ),
+                    "metadata": {
+                        "query": query,
+                        "candidate_count": len(candidates),
+                        "result_count": len(citation_dicts),
+                        "rejected_count": len(filtered.rejected),
+                        "accepted_domains": filtered.summary.get("accepted_domains", []),
+                        "rejected_reasons": filtered.summary.get("rejected_reasons", {}),
+                    },
                 }
             ],
         }

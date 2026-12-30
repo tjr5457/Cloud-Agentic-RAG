@@ -1,24 +1,45 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
-import { FileText, Globe, Loader2, RefreshCw } from "lucide-react";
-import { fetchKBStats, ingestText, ingestUrl } from "../api/client";
-import type { KBStatsResponse } from "../types/rag";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { Globe, Loader2, RefreshCw, ShieldCheck, Upload } from "lucide-react";
+import { fetchKBStats, ingestFile, ingestUrl } from "../api/client";
+import type { Actor, KBStatsResponse, UserRole } from "../types/rag";
 
 const DEFAULT_URL = "https://modelcontextprotocol.io/docs/2026-07-28/getting-started/intro";
+const ACCEPTED_FILE_TYPES = ".doc,.docx,.txt,.md,.pdf";
 
-export function KnowledgeBasePanel() {
+interface KnowledgeBasePanelProps {
+  actor: Actor;
+}
+
+export function KnowledgeBasePanel({ actor }: KnowledgeBasePanelProps) {
   const [stats, setStats] = useState<KBStatsResponse | null>(null);
   const [statsLoading, setStatsLoading] = useState(false);
   const [statsError, setStatsError] = useState<string | null>(null);
 
   const [url, setUrl] = useState(DEFAULT_URL);
   const [urlNamespace, setUrlNamespace] = useState("");
+  const [urlAccessLevel, setUrlAccessLevel] = useState<UserRole>("employee");
   const [urlLoading, setUrlLoading] = useState(false);
 
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
-  const [source, setSource] = useState("manual-upload");
-  const [content, setContent] = useState("");
+  const [source, setSource] = useState("");
   const [textNamespace, setTextNamespace] = useState("");
+  const [textAccessLevel, setTextAccessLevel] = useState<UserRole>("employee");
   const [textLoading, setTextLoading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const ingestLevels: UserRole[] =
+    actor.role === "admin" ? ["employee", "manager", "admin"] : ["employee", "manager"];
+
+  useEffect(() => {
+    if (!ingestLevels.includes(urlAccessLevel)) {
+      setUrlAccessLevel("employee");
+    }
+    if (!ingestLevels.includes(textAccessLevel)) {
+      setTextAccessLevel("employee");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actor.role]);
 
   const [feedback, setFeedback] = useState<{
     kind: "success" | "error";
@@ -29,14 +50,14 @@ export function KnowledgeBasePanel() {
     setStatsLoading(true);
     setStatsError(null);
     try {
-      const data = await fetchKBStats();
+      const data = await fetchKBStats(actor);
       setStats(data);
     } catch (err) {
       setStatsError(err instanceof Error ? err.message : "Failed to load KB stats");
     } finally {
       setStatsLoading(false);
     }
-  }, []);
+  }, [actor]);
 
   useEffect(() => {
     void loadStats();
@@ -48,10 +69,10 @@ export function KnowledgeBasePanel() {
     setUrlLoading(true);
     setFeedback(null);
     try {
-      const res = await ingestUrl(url.trim(), urlNamespace);
+      const res = await ingestUrl(url.trim(), urlNamespace, urlAccessLevel, actor);
       setFeedback({
         kind: "success",
-        text: `Indexed ${res.chunks_indexed} chunks from ${res.source} into namespace '${res.namespace}'.`,
+        text: `Indexed ${res.chunks_indexed} chunks from ${res.source} into namespace '${res.namespace}' at '${res.access_level}' access level.`,
       });
       await loadStats();
     } catch (err) {
@@ -64,29 +85,35 @@ export function KnowledgeBasePanel() {
     }
   };
 
-  const handleIngestText = async (e: FormEvent) => {
+  const handleIngestFile = async (e: FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !content.trim() || textLoading) return;
+    if (!selectedFile || textLoading) return;
     setTextLoading(true);
     setFeedback(null);
     try {
-      const res = await ingestText({
-        title: title.trim(),
-        content: content.trim(),
-        source: source.trim() || "manual-upload",
-        namespace: textNamespace,
-      });
+      const res = await ingestFile(
+        selectedFile,
+        {
+          title: title.trim() || undefined,
+          source: source.trim() || undefined,
+          namespace: textNamespace,
+          access_level: textAccessLevel,
+        },
+        actor,
+      );
       setFeedback({
         kind: "success",
-        text: `Indexed ${res.chunks_indexed} chunks for '${title.trim()}' into namespace '${res.namespace}'.`,
+        text: `Indexed ${res.chunks_indexed} chunks from '${res.filename || res.source}' into namespace '${res.namespace}' at '${res.access_level}' access level.`,
       });
       setTitle("");
-      setContent("");
+      setSource("");
+      setSelectedFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       await loadStats();
     } catch (err) {
       setFeedback({
         kind: "error",
-        text: err instanceof Error ? err.message : "Text ingestion failed",
+        text: err instanceof Error ? err.message : "File upload failed",
       });
     } finally {
       setTextLoading(false);
@@ -95,6 +122,13 @@ export function KnowledgeBasePanel() {
 
   return (
     <>
+      <div className="status-banner role-banner">
+        <ShieldCheck size={14} />
+        {actor.role === "admin"
+          ? "Admin: can read and ingest every access level in any namespace."
+          : "Manager: can read employee + manager documents and ingest up to manager level in allowed namespaces."}
+      </div>
+
       <div className="panel-card">
         <div className="panel-title">
           <span>Pinecone Index Stats</span>
@@ -176,6 +210,24 @@ export function KnowledgeBasePanel() {
               placeholder={stats?.default_namespace ?? "langgraph-agentic-rag"}
             />
           </div>
+          <div>
+            <label className="field-label" htmlFor="ingest-url-level">
+              Document access level
+            </label>
+            <select
+              id="ingest-url-level"
+              className="input"
+              style={{ width: "100%" }}
+              value={urlAccessLevel}
+              onChange={(e) => setUrlAccessLevel(e.target.value as UserRole)}
+            >
+              {ingestLevels.map((level) => (
+                <option key={level} value={level}>
+                  {level.charAt(0).toUpperCase() + level.slice(1)}
+                </option>
+              ))}
+            </select>
+          </div>
           <button type="submit" className="btn btn-primary" disabled={urlLoading}>
             {urlLoading && <Loader2 size={14} />}
             {urlLoading ? "Indexing URL…" : "Ingest URL into KB"}
@@ -186,29 +238,48 @@ export function KnowledgeBasePanel() {
       <div className="panel-card">
         <div className="panel-title">
           <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-            <FileText size={14} />
-            Ingest Text / Notes
+            <Upload size={14} />
+            Upload Document
           </span>
         </div>
-        <form className="form-stack" onSubmit={handleIngestText}>
+        <form className="form-stack" onSubmit={handleIngestFile}>
+          <div>
+            <label className="field-label" htmlFor="ingest-file">
+              Document file (.doc, .docx, .txt, .md, .pdf)
+            </label>
+            <input
+              ref={fileInputRef}
+              id="ingest-file"
+              type="file"
+              required
+              accept={ACCEPTED_FILE_TYPES}
+              className="input file-input"
+              style={{ width: "100%" }}
+              onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+            />
+            {selectedFile && (
+              <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
+                {selectedFile.name} · {(selectedFile.size / 1024).toFixed(1)} KB
+              </div>
+            )}
+          </div>
           <div>
             <label className="field-label" htmlFor="ingest-title">
-              Title
+              Title (optional)
             </label>
             <input
               id="ingest-title"
               type="text"
-              required
               className="input"
               style={{ width: "100%" }}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Internal Architecture Notes"
+              placeholder="Defaults to file name"
             />
           </div>
           <div>
             <label className="field-label" htmlFor="ingest-source">
-              Source Label
+              Source label (optional)
             </label>
             <input
               id="ingest-source"
@@ -217,6 +288,7 @@ export function KnowledgeBasePanel() {
               style={{ width: "100%" }}
               value={source}
               onChange={(e) => setSource(e.target.value)}
+              placeholder="Defaults to file name"
             />
           </div>
           <div>
@@ -234,24 +306,29 @@ export function KnowledgeBasePanel() {
             />
           </div>
           <div>
-            <label className="field-label" htmlFor="ingest-content">
-              Content
+            <label className="field-label" htmlFor="ingest-text-level">
+              Document access level
             </label>
-            <textarea
-              id="ingest-content"
-              required
-              minLength={10}
-              rows={4}
-              className="textarea"
+            <select
+              id="ingest-text-level"
+              className="input"
               style={{ width: "100%" }}
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              placeholder="Paste private documentation or markdown here…"
-            />
+              value={textAccessLevel}
+              onChange={(e) => setTextAccessLevel(e.target.value as UserRole)}
+            >
+              {ingestLevels.map((level) => (
+                <option key={level} value={level}>
+                  {level.charAt(0).toUpperCase() + level.slice(1)}
+                </option>
+              ))}
+            </select>
           </div>
-          <button type="submit" className="btn btn-primary" disabled={textLoading}>
+          <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+            Supported formats: .doc, .docx, .txt, .md, .pdf · max 10 MB. Text is extracted automatically and indexed into Pinecone.
+          </div>
+          <button type="submit" className="btn btn-primary" disabled={textLoading || !selectedFile}>
             {textLoading && <Loader2 size={14} />}
-            {textLoading ? "Indexing Text…" : "Ingest Text into KB"}
+            {textLoading ? "Uploading File…" : "Upload File into KB"}
           </button>
         </form>
       </div>

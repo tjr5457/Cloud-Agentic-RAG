@@ -6,6 +6,7 @@ from langchain_tavily import TavilySearch
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ConfigurationError
 from app.schemas.chat import SourceCitation
+from app.services.web_trust import WebCandidate
 
 logger = logging.getLogger(__name__)
 
@@ -31,34 +32,49 @@ class WebSearchService:
             )
         return self._tool
 
-    def search(self, query: str) -> Tuple[str, List[SourceCitation]]:
-        """Run Tavily search and return (formatted_text, citations)."""
+    def search_detailed(self, query: str) -> List[WebCandidate]:
+        """Run Tavily search and return individual structured source results.
+
+        The provider's aggregated answer is intentionally not returned: only
+        source-bound passages can be verified and cited later in the pipeline.
+        """
         logger.info("Executing Tavily web search for query: %s", query)
         result = self.tool.invoke({"query": query})
-        citations: List[SourceCitation] = []
+        if not isinstance(result, dict):
+            return []
 
-        if isinstance(result, dict):
-            answer = result.get("answer", "")
-            items = result.get("results", [])
-            lines: List[str] = []
-            if answer:
-                lines.append(f"Tavily answer: {answer}")
-
-            for item in items:
-                title = item.get("title", "")
-                url = item.get("url", "")
-                content = item.get("content", "")
-                lines.append(f"Title: {title}\nURL: {url}\nContent: {content}")
-                citations.append(
-                    SourceCitation(
-                        source_type="web_search",
-                        title=title or url or "Web Result",
-                        url=url or None,
-                        snippet=content[:320],
-                    )
+        candidates: List[WebCandidate] = []
+        for item in result.get("results", []) or []:
+            if not isinstance(item, dict):
+                continue
+            candidates.append(
+                WebCandidate(
+                    title=str(item.get("title", "") or ""),
+                    url=str(item.get("url", "") or ""),
+                    content=str(item.get("content", "") or ""),
+                    score=item.get("score") if isinstance(item.get("score"), (int, float)) else None,
                 )
+            )
+        return candidates
 
-            web_text = "\n\n".join(lines) if lines else str(result)
-            return web_text, citations
+    def search(self, query: str) -> Tuple[str, List[SourceCitation]]:
+        """Run Tavily search and return legacy (formatted_text, citations)."""
+        candidates = self.search_detailed(query)
+        citations: List[SourceCitation] = []
+        lines: List[str] = []
 
-        return str(result), citations
+        for candidate in candidates:
+            title = candidate.title or candidate.url or "Web Result"
+            lines.append(
+                f"Title: {candidate.title}\nURL: {candidate.url}\nContent: {candidate.content}"
+            )
+            citations.append(
+                SourceCitation(
+                    source_type="web_search",
+                    title=title,
+                    url=candidate.url or None,
+                    snippet=candidate.content[:320],
+                )
+            )
+
+        return "\n\n".join(lines), citations

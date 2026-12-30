@@ -22,6 +22,8 @@ class SourceCitation(BaseModel):
     title: Optional[str] = None
     url: Optional[str] = None
     snippet: str = ""
+    trust_tier: Optional[str] = None
+    trust_score: Optional[float] = None
 
 
 class TraceStep(BaseModel):

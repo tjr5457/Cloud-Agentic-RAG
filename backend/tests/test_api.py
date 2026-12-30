@@ -26,22 +26,36 @@ class FakeVectorStoreService:
 
 
 class FakeIngestionService:
-    def ingest_url(self, url: str, namespace=None) -> IngestResponse:
+    def ingest_url(
+        self,
+        url: str,
+        namespace=None,
+        access_level: str = "employee",
+    ) -> IngestResponse:
         return IngestResponse(
             index_name="industry-agentic-rag-kb",
             namespace=namespace or "langgraph-agentic-rag",
             source=url,
             documents_loaded=1,
             chunks_indexed=5,
+            access_level=access_level,
         )
 
-    def ingest_text(self, title: str, content: str, source: str = "manual-upload", namespace=None) -> IngestResponse:
+    def ingest_text(
+        self,
+        title: str,
+        content: str,
+        source: str = "manual-upload",
+        namespace=None,
+        access_level: str = "employee",
+    ) -> IngestResponse:
         return IngestResponse(
             index_name="industry-agentic-rag-kb",
             namespace=namespace or "langgraph-agentic-rag",
             source=source,
             documents_loaded=1,
             chunks_indexed=2,
+            access_level=access_level,
         )
 
 
@@ -53,7 +67,12 @@ def _create_test_client() -> TestClient:
     )
     app = create_app(settings=settings)
 
-    docs = [Document(page_content="MCP intro content", metadata={"source": "mcp-docs"})]
+    docs = [
+        Document(
+            page_content="MCP intro content",
+            metadata={"source": "mcp-docs", "access_level": "employee"},
+        )
+    ]
     agent_service = AgenticRAGService(
         settings=settings,
         llm=FakeLLM(route="kb", kb_grade="good", answer_text="Answer from KB."),
@@ -83,6 +102,34 @@ def test_health_and_graph_endpoints():
     assert len(graph_res.json()["nodes"]) == 10
 
 
+def test_readiness_endpoint_fails_when_keys_are_missing():
+    healthy_client = _create_test_client()
+    ready_res = healthy_client.get("/api/v1/health/ready")
+    assert ready_res.status_code == 200
+    assert ready_res.json() == {"status": "ready"}
+
+    missing_settings = Settings(
+        GROQ_API_KEY="test-groq",
+        TAVILY_API_KEY="",
+        PINECONE_API_KEY="",
+    )
+    app = create_app(settings=missing_settings)
+    app.dependency_overrides[get_app_settings] = lambda: missing_settings
+    missing_client = TestClient(app)
+
+    not_ready_res = missing_client.get("/api/v1/health/ready")
+    assert not_ready_res.status_code == 503
+    assert not_ready_res.json() == {
+        "status": "not_ready",
+        "missing_keys": ["TAVILY_API_KEY", "PINECONE_API_KEY"],
+    }
+
+    # The public health endpoint remains available for diagnostics.
+    diagnostics_res = missing_client.get("/api/v1/health")
+    assert diagnostics_res.status_code == 200
+    assert diagnostics_res.json()["status"] == "degraded"
+
+
 def test_chat_endpoint():
     client = _create_test_client()
     res = client.post("/api/v1/chat", json={"question": "Why does MCP matter?"})
@@ -106,18 +153,22 @@ def test_chat_stream_endpoint():
 
 def test_ingest_and_stats_endpoints():
     client = _create_test_client()
+    admin_headers = {"X-User-Role": "admin", "X-User-Id": "test-admin"}
 
-    stats_res = client.get("/api/v1/kb/stats")
+    stats_res = client.get("/api/v1/kb/stats", headers=admin_headers)
     assert stats_res.status_code == 200
     assert stats_res.json()["total_vector_count"] == 12
 
     ingest_res = client.post(
         "/api/v1/ingest/text",
+        headers=admin_headers,
         json={
             "title": "Test Note",
             "content": "This is a test document with sufficient content length.",
             "source": "unit-test",
+            "access_level": "manager",
         },
     )
     assert ingest_res.status_code == 200
     assert ingest_res.json()["chunks_indexed"] == 2
+    assert ingest_res.json()["access_level"] == "manager"

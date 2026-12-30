@@ -5,11 +5,21 @@ export type SourceUsed =
   | "insufficient_evidence"
   | string;
 
+export type UserRole = "employee" | "manager" | "admin";
+
+export interface Actor {
+  role: UserRole;
+  userId?: string;
+  namespaces?: string[];
+}
+
 export interface SourceCitation {
   source_type: "private_kb" | "web_search";
   title?: string | null;
   url?: string | null;
   snippet: string;
+  trust_tier?: string | null;
+  trust_score?: number | null;
 }
 
 export interface TraceStep {
@@ -85,8 +95,18 @@ export interface IngestResponse {
   index_name: string;
   namespace: string;
   source: string;
+  filename?: string | null;
   documents_loaded: number;
   chunks_indexed: number;
+  access_level: UserRole;
+}
+
+export interface AuthMeResponse {
+  user_id: string;
+  role: UserRole;
+  permissions: string[];
+  allowed_access_levels: UserRole[];
+  namespaces: string[] | null;
 }
 
 export interface KBStatsResponse {

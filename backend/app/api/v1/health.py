@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response, status
 
 from app.agent.graph import AgenticRAGService
 from app.api.deps import get_agent_service, get_app_settings
@@ -25,6 +25,19 @@ def health_check(settings: Settings = Depends(get_app_settings)) -> HealthRespon
         pinecone_namespace=settings.pinecone_namespace,
         llm_model=settings.groq_model,
     )
+
+
+@router.get("/health/ready", include_in_schema=False)
+def readiness_check(
+    response: Response,
+    settings: Settings = Depends(get_app_settings),
+) -> dict:
+    """Readiness probe: fail when required upstream API keys are missing."""
+    missing = settings.missing_api_keys()
+    if missing:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return {"status": "not_ready", "missing_keys": missing}
+    return {"status": "ready"}
 
 
 @router.get("/graph", response_model=GraphTopologyResponse)

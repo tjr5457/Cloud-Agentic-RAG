@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { streamChatQuestion } from "../api/client";
-import type { ChatMessage, TraceStep } from "../types/rag";
+import type { Actor, ChatMessage, TraceStep } from "../types/rag";
 
 function createMessageId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -21,7 +21,7 @@ function createMessageId(): string {
   ].join("-");
 }
 
-export function useAgentChat() {
+export function useAgentChat(actor: Actor) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [activeTrace, setActiveTrace] = useState<TraceStep[]>([]);
   const [activeNode, setActiveNode] = useState<string | null>(null);
@@ -89,6 +89,7 @@ export function useAgentChat() {
               setMessages((prev) => [...prev, assistantMessage]);
             },
           },
+          actor,
           controller.signal,
         );
       } catch (err) {
@@ -113,7 +114,7 @@ export function useAgentChat() {
         setIsStreaming(false);
       }
     },
-    [isStreaming],
+    [actor, isStreaming],
   );
 
   const clearMessages = useCallback(() => {

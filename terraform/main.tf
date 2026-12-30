@@ -36,7 +36,7 @@ data "aws_ami" "ubuntu" {
 
 resource "aws_security_group" "app" {
   name_prefix = "cloud-rag-k3s-"
-  description = "SSH, HTTP, and Kubernetes NodePort access for Cloud RAG."
+  description = "SSH and HTTP ingress access for Cloud RAG."
   vpc_id      = data.aws_vpc.default.id
 
   ingress {
@@ -48,25 +48,9 @@ resource "aws_security_group" "app" {
   }
 
   ingress {
-    description = "HTTP"
+    description = "HTTP ingress (K3s Traefik)"
     from_port   = 80
     to_port     = 80
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  ingress {
-    description = "Frontend NodePort"
-    from_port   = 30080
-    to_port     = 30080
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  ingress {
-    description = "Backend NodePort"
-    from_port   = 30081
-    to_port     = 30081
     protocol    = "tcp"
     cidr_blocks = ["0.0.0.0/0"]
   }

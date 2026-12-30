@@ -61,6 +61,17 @@ class AgentExecutionError(AppError):
         )
 
 
+class AccessDeniedError(AppError):
+    """Raised when the caller's role, level, or namespace is not permitted."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(
+            message=message,
+            code="forbidden",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Register global exception handlers on the FastAPI app."""
 

@@ -1,5 +1,5 @@
 import operator
-from typing import Annotated, Any, Dict, List, Literal
+from typing import Annotated, Any, Dict, List, Literal, Optional
 from typing_extensions import TypedDict
 
 from langchain_core.documents import Document
@@ -28,9 +28,12 @@ class AgentState(TypedDict):
     question: str
     current_query: str
     namespace: str
+    user_role: str
+    access_levels: Optional[List[str]]
     kb_docs: List[Document]
     web_results: str
     web_citations: List[Dict[str, Any]]
+    web_trust: Dict[str, Any]
     kb_grade: str
     web_grade: str
     answer: str
