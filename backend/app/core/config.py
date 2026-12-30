@@ -71,6 +71,12 @@ class Settings(BaseSettings):
         alias="DEFAULT_KB_SOURCE_URL",
     )
 
+    # Local login sessions (username/password accounts from the users file)
+    auth_session_secret: str = Field(default="", alias="AUTH_SESSION_SECRET")
+    users_file: str = Field(default="/etc/rag/users.json", alias="RAG_USERS_FILE")
+    session_ttl_seconds: int = Field(default=8 * 60 * 60, alias="SESSION_TTL_SECONDS")
+    session_cookie_secure: bool = Field(default=False, alias="SESSION_COOKIE_SECURE")
+
     @property
     def cors_origins_list(self) -> List[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

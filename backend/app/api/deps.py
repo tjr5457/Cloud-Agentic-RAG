@@ -3,12 +3,17 @@ import hmac
 import os
 from typing import Optional
 
-from fastapi import Depends, Header
+from fastapi import Cookie, Depends, Header
 
 from app.agent.graph import AgenticRAGService
 from app.core.config import Settings, get_settings
-from app.core.exceptions import AccessDeniedError, ConfigurationError
+from app.core.exceptions import (
+    AccessDeniedError,
+    AuthenticationError,
+    ConfigurationError,
+)
 from app.core.rbac import Role, UserContext
+from app.core.session_auth import SESSION_COOKIE_NAME, resolve_session_user
 from app.services.ingestion import IngestionService
 from app.services.vectorstore import VectorStoreService
 
@@ -74,24 +79,12 @@ def get_ingestion_service() -> IngestionService:
     return _get_ingestion_service()
 
 
-def get_current_user(
-    x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
-    x_user_role: Optional[str] = Header(default=None, alias="X-User-Role"),
-    x_user_namespaces: Optional[str] = Header(default=None, alias="X-User-Namespaces"),
-    x_auth_proxy_secret: Optional[str] = Header(
-        default=None, alias="X-Auth-Proxy-Secret"
-    ),
-    settings: Settings = Depends(get_app_settings),
+def _identity_from_headers(
+    settings: Settings,
+    x_user_id: Optional[str],
+    x_user_role: Optional[str],
+    x_user_namespaces: Optional[str],
 ) -> UserContext:
-    """Resolve the caller from trusted identity headers.
-
-    In development/test environments, direct API clients may send the demo
-    ``X-User-*`` headers. Outside those environments the request must also
-    carry the shared ``X-Auth-Proxy-Secret`` header injected by the trusted
-    authentication proxy; the proxy must strip client-supplied identity
-    headers before injecting authenticated values.
-    """
-    _require_trusted_proxy(settings, x_auth_proxy_secret)
     role_value = (x_user_role or Role.EMPLOYEE.value).strip().lower()
     try:
         role = Role(role_value)
@@ -118,3 +111,63 @@ def get_current_user(
         namespaces = (settings.pinecone_namespace,)
 
     return UserContext(user_id=user_id, role=role, namespaces=namespaces)
+
+
+def _session_identity(session_token: str, settings: Settings) -> UserContext:
+    current_user = resolve_session_user(session_token, settings)
+    if current_user is None:
+        raise AuthenticationError(
+            "Session is invalid or expired. Please log in again."
+        )
+    return current_user
+
+
+def get_current_user(
+    x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
+    x_user_role: Optional[str] = Header(default=None, alias="X-User-Role"),
+    x_user_namespaces: Optional[str] = Header(default=None, alias="X-User-Namespaces"),
+    x_auth_proxy_secret: Optional[str] = Header(
+        default=None, alias="X-Auth-Proxy-Secret"
+    ),
+    rag_session: Optional[str] = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+    settings: Settings = Depends(get_app_settings),
+) -> UserContext:
+    """Resolve the caller from a signed login cookie or trusted identity headers.
+
+    Priority:
+    1. Outside demo environments, a request carrying ``X-Auth-Proxy-Secret`` is
+       validated as coming from the trusted authentication proxy; its headers
+       are authoritative.
+    2. A valid ``rag_session`` cookie issued by ``POST /api/v1/auth/login``
+       identifies a local account. The user's role and namespaces come from
+       the server-side users file, never from request headers.
+    3. In development/test environments, direct API clients may send the demo
+       ``X-User-*`` headers without logging in.
+
+    In production, requests with neither a valid proxy credential nor a session
+    cookie fail closed: ``503`` if ``AUTH_PROXY_SECRET`` is unconfigured, ``403``
+    otherwise.
+    """
+    environment = (settings.app_env or "").strip().lower()
+
+    if environment in _DEMO_ENVIRONMENTS:
+        if rag_session:
+            return _session_identity(rag_session, settings)
+        return _identity_from_headers(
+            settings, x_user_id, x_user_role, x_user_namespaces
+        )
+
+    if x_auth_proxy_secret is not None:
+        _require_trusted_proxy(settings, x_auth_proxy_secret)
+        return _identity_from_headers(
+            settings, x_user_id, x_user_role, x_user_namespaces
+        )
+
+    if rag_session:
+        return _session_identity(rag_session, settings)
+
+    # Preserve the existing fail-closed response when neither credential exists.
+    _require_trusted_proxy(settings, x_auth_proxy_secret)
+    return _identity_from_headers(
+        settings, x_user_id, x_user_role, x_user_namespaces
+    )

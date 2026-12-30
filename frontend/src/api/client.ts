@@ -15,6 +15,34 @@ const API_BASE = "/api/v1";
 /** Demo role headers are only allowed by the local Vite development server. */
 const DEMO_AUTH_MODE = import.meta.env.DEV;
 
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function errorFromResponse(
+  response: Response,
+  fallback: string,
+): Promise<ApiError> {
+  let message = `${fallback} (${response.status})`;
+  let code: string | undefined;
+  try {
+    const errBody = (await response.json()) as { detail?: string; code?: string };
+    if (errBody.detail) message = errBody.detail;
+    code = errBody.code;
+  } catch {
+    // Fallback to generic HTTP error message
+  }
+  return new ApiError(message, response.status, code);
+}
+
 export function isDemoAuthMode(): boolean {
   return DEMO_AUTH_MODE;
 }
@@ -40,6 +68,7 @@ async function requestJson<T>(
   actor?: Actor,
 ): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
+    credentials: "include",
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -49,19 +78,21 @@ async function requestJson<T>(
   });
 
   if (!response.ok) {
-    let message = `Request failed (${response.status})`;
-    try {
-      const errBody = (await response.json()) as { detail?: string };
-      if (errBody.detail) {
-        message = errBody.detail;
-      }
-    } catch {
-      // Fallback to generic HTTP error message
-    }
-    throw new Error(message);
+    throw await errorFromResponse(response, "Request failed");
   }
 
   return (await response.json()) as T;
+}
+
+export function login(username: string, password: string): Promise<AuthMeResponse> {
+  return requestJson<AuthMeResponse>("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export async function logout(): Promise<void> {
+  await requestJson<{ status: string }>("/auth/logout", { method: "POST" });
 }
 
 export function fetchHealth(): Promise<HealthResponse> {
@@ -142,19 +173,13 @@ export async function ingestFile(
 
   const response = await fetch(`${API_BASE}/ingest/file`, {
     method: "POST",
+    credentials: "include",
     headers: actorHeaders(actor),
     body: formData,
   });
 
   if (!response.ok) {
-    let message = `Upload failed (${response.status})`;
-    try {
-      const errBody = (await response.json()) as { detail?: string };
-      if (errBody.detail) message = errBody.detail;
-    } catch {
-      // Fallback to generic HTTP error message
-    }
-    throw new Error(message);
+    throw await errorFromResponse(response, "Upload failed");
   }
 
   return (await response.json()) as IngestResponse;
@@ -174,6 +199,7 @@ export async function streamChatQuestion(
 ): Promise<void> {
   const response = await fetch(`${API_BASE}/chat/stream`, {
     method: "POST",
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
       ...actorHeaders(actor),
@@ -186,14 +212,7 @@ export async function streamChatQuestion(
   });
 
   if (!response.ok || !response.body) {
-    let message = `Stream request failed (${response.status})`;
-    try {
-      const errBody = (await response.json()) as { detail?: string };
-      if (errBody.detail) message = errBody.detail;
-    } catch {
-      // Ignore parse errors
-    }
-    throw new Error(message);
+    throw await errorFromResponse(response, "Stream request failed");
   }
 
   const reader = response.body.getReader();

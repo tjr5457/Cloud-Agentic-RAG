@@ -1,28 +1,53 @@
 import { useEffect, useMemo, useState } from "react";
 import { Database, GitBranch } from "lucide-react";
-import { fetchAuthMe, fetchGraphTopology, fetchHealth, isDemoAuthMode } from "./api/client";
+import {
+  fetchAuthMe,
+  fetchGraphTopology,
+  fetchHealth,
+  isDemoAuthMode,
+  logout,
+} from "./api/client";
 import { ChatPanel } from "./components/ChatPanel";
 import { ExecutionTrace } from "./components/ExecutionTrace";
 import { Header } from "./components/Header";
 import { KnowledgeBasePanel } from "./components/KnowledgeBasePanel";
+import { LoginPanel } from "./components/LoginPanel";
 import { useAgentChat } from "./hooks/useAgentChat";
-import type { Actor, GraphTopologyResponse, HealthResponse, UserRole } from "./types/rag";
+import type {
+  Actor,
+  AuthMeResponse,
+  GraphTopologyResponse,
+  HealthResponse,
+  UserRole,
+} from "./types/rag";
 
 type SidebarTab = "trace" | "kb";
 
-export function App() {
+interface WorkspaceProps {
+  identity: AuthMeResponse | null;
+  role: UserRole;
+  onRoleChange: (role: UserRole) => void;
+  onLogout?: () => void;
+}
+
+function Workspace({ identity, role, onRoleChange, onLogout }: WorkspaceProps) {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [topology, setTopology] = useState<GraphTopologyResponse | null>(null);
   const [activeTab, setActiveTab] = useState<SidebarTab>("trace");
-  const demoMode = isDemoAuthMode();
-  const [role, setRole] = useState<UserRole>("employee");
-  const [roleLoaded, setRoleLoaded] = useState(demoMode);
+
   const actor = useMemo<Actor>(
-    () => ({ role, userId: `demo-${role}` }),
-    [role],
+    () =>
+      identity
+        ? {
+            role: identity.role,
+            userId: identity.user_id,
+            namespaces: identity.namespaces ?? undefined,
+          }
+        : { role, userId: `demo-${role}` },
+    [identity, role],
   );
-  const canManageKb = roleLoaded && (role === "manager" || role === "admin");
+  const canManageKb = role === "manager" || role === "admin";
 
   const {
     messages,
@@ -52,21 +77,6 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (demoMode) return;
-    fetchAuthMe()
-      .then((me) => {
-        setRole(me.role);
-        setRoleLoaded(true);
-      })
-      .catch(() => {
-        // Fail closed to the least-privileged view; API errors will surface
-        // if the request is not authenticated by the trusted proxy.
-        setRole("employee");
-        setRoleLoaded(true);
-      });
-  }, [demoMode]);
-
-  useEffect(() => {
     if (!canManageKb && activeTab === "kb") {
       setActiveTab("trace");
     }
@@ -78,8 +88,10 @@ export function App() {
         health={health}
         healthError={healthError}
         role={role}
-        onRoleChange={setRole}
-        showRoleSwitcher={demoMode}
+        onRoleChange={onRoleChange}
+        showRoleSwitcher={!identity}
+        identity={identity}
+        onLogout={onLogout}
       />
 
       <main className="workspace-grid">
@@ -136,6 +148,68 @@ export function App() {
         </aside>
       </main>
     </div>
+  );
+}
+
+export function App() {
+  const demoMode = isDemoAuthMode();
+  const [demoRole, setDemoRole] = useState<UserRole>("employee");
+  const [identity, setIdentity] = useState<AuthMeResponse | null>(null);
+  const [authChecked, setAuthChecked] = useState(demoMode);
+
+  useEffect(() => {
+    if (demoMode) return;
+    let cancelled = false;
+    fetchAuthMe()
+      .then((me) => {
+        if (!cancelled) {
+          setIdentity(me);
+          setAuthChecked(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          // Unauthenticated, expired session, or backend unreachable: show login.
+          setIdentity(null);
+          setAuthChecked(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [demoMode]);
+
+  if (!authChecked) {
+    return (
+      <div className="login-screen">
+        <div className="login-card login-checking">Checking your session…</div>
+      </div>
+    );
+  }
+
+  if (!demoMode && !identity) {
+    return <LoginPanel onLogin={setIdentity} />;
+  }
+
+  const role: UserRole = demoMode ? demoRole : (identity?.role ?? "employee");
+
+  async function handleLogout() {
+    try {
+      await logout();
+    } catch {
+      // The cookie may already be gone; clear the UI state regardless.
+    }
+    setIdentity(null);
+  }
+
+  return (
+    <Workspace
+      key={demoMode ? `demo-${demoRole}` : (identity?.user_id ?? "anonymous")}
+      identity={demoMode ? null : identity}
+      role={role}
+      onRoleChange={setDemoRole}
+      onLogout={demoMode ? undefined : handleLogout}
+    />
   );
 }
 

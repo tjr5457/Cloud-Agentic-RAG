@@ -26,9 +26,16 @@ spec:
               value: production
             - name: DEBUG
               value: "false"
+            - name: RAG_USERS_FILE
+              value: /etc/rag/users.json
           envFrom:
             - secretRef:
                 name: rag-api-keys
+          volumeMounts:
+            - name: rag-users
+              mountPath: /etc/rag/users.json
+              subPath: users.json
+              readOnly: true
           readinessProbe:
             httpGet:
               path: /api/v1/health/ready
@@ -44,6 +51,13 @@ spec:
             limits:
               cpu: "1"
               memory: 2Gi
+      volumes:
+        - name: rag-users
+          secret:
+            secretName: rag-users
+            items:
+              - key: users.json
+                path: users.json
 ---
 apiVersion: v1
 kind: Service

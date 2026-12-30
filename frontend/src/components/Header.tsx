@@ -1,5 +1,5 @@
-import { Activity, Cpu, Database, ShieldCheck, Sparkles } from "lucide-react";
-import type { HealthResponse, UserRole } from "../types/rag";
+import { Activity, Cpu, Database, LogOut, ShieldCheck, Sparkles, User } from "lucide-react";
+import type { AuthMeResponse, HealthResponse, UserRole } from "../types/rag";
 
 interface HeaderProps {
   health: HealthResponse | null;
@@ -7,6 +7,8 @@ interface HeaderProps {
   role: UserRole;
   onRoleChange: (role: UserRole) => void;
   showRoleSwitcher?: boolean;
+  identity?: AuthMeResponse | null;
+  onLogout?: () => void;
 }
 
 const ROLE_LABELS: Record<UserRole, string> = {
@@ -27,6 +29,8 @@ export function Header({
   role,
   onRoleChange,
   showRoleSwitcher = true,
+  identity = null,
+  onLogout,
 }: HeaderProps) {
   const isHealthy = health?.status === "ok";
 
@@ -61,10 +65,22 @@ export function Header({
             </select>
           </label>
         )}
+        {identity && (
+          <span className="pill pill-user" title="Signed in account">
+            <User size={13} />
+            {identity.user_id}
+          </span>
+        )}
         <span className="pill pill-role">
           <ShieldCheck size={13} />
           {ROLE_LABELS[role]}: {ROLE_ACCESS[role]}
         </span>
+        {onLogout && (
+          <button type="button" className="logout-btn" onClick={onLogout}>
+            <LogOut size={13} />
+            Sign out
+          </button>
+        )}
 
         {healthError ? (
           <span className="pill pill-warn">

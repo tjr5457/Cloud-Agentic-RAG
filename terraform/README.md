@@ -39,9 +39,32 @@ sudo k3s kubectl create secret generic rag-api-keys \
 sudo k3s kubectl rollout restart deployment/backend
 ```
 
-## Authentication proxy requirement
+## Local login accounts (`rag-users`)
 
-The backend fails closed outside development/test environments unless the request carries `X-Auth-Proxy-Secret` matching `AUTH_PROXY_SECRET`. A trusted authentication proxy must authenticate users, strip all client-supplied `X-User-*` and `X-Auth-Proxy-Secret` headers, and inject verified `X-User-Id`, `X-User-Role`, optional `X-User-Namespaces`, and `X-Auth-Proxy-Secret` headers. Traefik and the frontend Nginx proxy currently route traffic but do not provide user authentication, so configure an identity-aware proxy in front of the application/API before production use. See the root `README.md` for the full RBAC, ingestion-safety, and legacy Pinecone migration notes.
+The backend also requires a `rag-users` Kubernetes secret containing `users.json` with salted scrypt password hashes. The backend pod will not start without it. Generate the manifest locally (from the repository's `backend` directory), copy it to EC2, apply it, and restart the backend:
+
+```powershell
+cd backend
+..\.venv\Scripts\python.exe -m scripts.manage_users create-secret `
+  --user admin:admin --user manager:manager --user employee:employee `
+  --output rag-users.yaml
+```
+
+```bash
+# run on the EC2 host after copying rag-users.yaml there
+sudo k3s kubectl apply -f - < rag-users.yaml
+sudo k3s kubectl rollout restart deployment/backend
+```
+
+Each account's role comes from this file, not from the login form. Optional namespace scoping: `--user alice:manager:ns-a,ns-b`.
+
+## Authentication
+
+The built-in production login is backed by the `rag-users` secret: the frontend shows a login screen, `POST /api/v1/auth/login` sets a signed, expiring, `HttpOnly` session cookie (`rag_session`), and roles/namespaces are read from the server-side users file on every request. The header displays the signed-in user and a **Sign out** button. Sessions are signed with `AUTH_SESSION_SECRET` when present, falling back to `AUTH_PROXY_SECRET`; set `SESSION_COOKIE_SECURE=true` once HTTPS is enabled.
+
+A trusted authentication proxy is still supported (for example SSO): requests carrying `X-Auth-Proxy-Secret` matching `AUTH_PROXY_SECRET` are accepted as proxy-authenticated and override any session cookie. The proxy must strip all client-supplied `X-User-*` and `X-Auth-Proxy-Secret` headers, then inject verified `X-User-Id`, `X-User-Role`, optional `X-User-Namespaces`, and `X-Auth-Proxy-Secret` headers. Traefik and the frontend Nginx proxy only route traffic. Keep the backend `ClusterIP` service internal.
+
+Plain HTTP sends passwords and cookies unencrypted; add a domain with TLS (and open port `443`) before using real credentials. See the root `README.md` for the full RBAC, ingestion-safety, and legacy Pinecone migration notes.
 
 ## Destroy
 

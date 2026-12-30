@@ -61,6 +61,17 @@ class AgentExecutionError(AppError):
         )
 
 
+class AuthenticationError(AppError):
+    """Raised when credentials or a session cookie are missing or invalid."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(
+            message=message,
+            code="unauthenticated",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        )
+
+
 class AccessDeniedError(AppError):
     """Raised when the caller's role, level, or namespace is not permitted."""
 
